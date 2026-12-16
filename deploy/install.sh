@@ -42,14 +42,14 @@ done
 [[ -n "$PKG" && -f "$PKG" ]] || die "用法：sudo bash $0 <package.tar.gz> [--port 7888] [--state state.tar.gz]"
 [[ "$PORT" =~ ^[0-9]+$ ]] && (( PORT >= 1 && PORT <= 65535 )) || die "端口非法：$PORT"
 
-# ── Node 版本检查（engines: ^22.19.0 || ^24.11.0 || >=26.0.0）──
+# ── Node 版本检查（engines: ^24.11.0 || >=26.0.0）──
 NODE_BIN="$(command -v node || true)"
-[[ -n "$NODE_BIN" ]] || die "未找到 node。请先安装 Node 22.19+/24.11+（本项目不需要 pnpm）。"
+[[ -n "$NODE_BIN" ]] || die "未找到 node。请先安装 Node 24.11+（本项目不需要 pnpm）。"
 "$NODE_BIN" -e '
 const [a, b] = process.versions.node.split(".").map(Number)
-const ok = (a === 22 && b >= 19) || (a === 24 && b >= 11) || a >= 26
+const ok = (a === 24 && b >= 11) || a >= 26
 process.exit(ok ? 0 : 1)
-' || die "Node 版本过低或不受支持：$("$NODE_BIN" -v)（需要 ^22.19.0 || ^24.11.0 || >=26.0.0）"
+' || die "Node 版本过低或不受支持：$("$NODE_BIN" -v)（需要 ^24.11.0 || >=26.0.0）"
 log "Node: $NODE_BIN $("$NODE_BIN" -v)"
 
 # ── 解包到临时目录 ──
