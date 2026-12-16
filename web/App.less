@@ -40,6 +40,12 @@
   --dsw-alias-label-error: #dc2626;
   --dsw-alias-color-success: #15803d;
   --dsw-alias-color-success-light: #f0fdf4;
+  --dsw-alias-border-l1: #e4e4e7;
+  --dsw-alias-border-danger: #f3b1ad;
+  --dsw-alias-warning: #d48806;
+  --dsw-alias-bg-warn: rgb(180 83 9 / 10%);
+  --dsw-alias-bg-error: rgb(217 48 37 / 10%);
+  --dsw-alias-bg-danger: #fdecea;
 }
 
 :root[data-theme="dark"] {
@@ -61,6 +67,7 @@
   --dsw-alias-border-default: #33373e;
   --dsw-alias-border-secondary: #3b4048;
   --dsw-alias-border-tertiary: #2d3137;
+  --dsw-alias-border-l1: #282c34;
   --dsw-alias-border-l2: #30343b;
   --dsw-alias-border-l3: #2b2f35;
   --dsw-alias-border-danger: #6b2f2f;
@@ -82,6 +89,8 @@
   --dsw-alias-bg-danger: rgb(244 112 103 / 14%);
   --dsw-alias-color-success: #3fb950;
   --dsw-alias-color-success-light: rgb(63 185 80 / 16%);
+  --c2a-text-2: #c2c8d0;
+  --c2a-text-3: #a0a8b3;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -104,6 +113,7 @@
     --dsw-alias-border-default: #33373e;
     --dsw-alias-border-secondary: #3b4048;
     --dsw-alias-border-tertiary: #2d3137;
+    --dsw-alias-border-l1: #282c34;
     --dsw-alias-border-l2: #30343b;
     --dsw-alias-border-l3: #2b2f35;
     --dsw-alias-border-danger: #6b2f2f;
@@ -122,6 +132,8 @@
     --dsw-alias-bg-danger: rgb(244 112 103 / 14%);
     --dsw-alias-color-success: #3fb950;
     --dsw-alias-color-success-light: rgb(63 185 80 / 16%);
+    --c2a-text-2: #c2c8d0;
+    --c2a-text-3: #a0a8b3;
   }
 }
 
@@ -133,8 +145,8 @@
   --c2a-border: var(--dsw-alias-border-default, #e4e4e7);
   --c2a-border-soft: var(--dsw-alias-border-l2, #f0f0f1);
   --c2a-text: var(--dsw-alias-label-primary, #09090b);
-  --c2a-text-2: var(--dsw-alias-label-secondary, #3f3f46);
-  --c2a-text-3: var(--dsw-alias-label-tertiary, #71717a);
+  --c2a-text-2: #475467;
+  --c2a-text-3: #667085;
   --c2a-brand: var(--dsw-alias-brand-primary, #18181b);
   --c2a-primary-foreground: #fafafa;
   --c2a-brand-soft: var(--dsw-alias-primary-tint, #f4f4f5);
@@ -202,6 +214,8 @@ body {
 }
 
 .c2a-topbar {
+  position: relative;
+  z-index: 2000;
   flex: none;
   height: var(--c2a-topbar-h);
   box-sizing: border-box;
@@ -212,9 +226,10 @@ body {
 
 .c2a-topbar-inner {
   box-sizing: border-box;
+  width: 100%;
   height: 100%;
-  max-width: none;
-  margin: 0;
+  max-width: var(--c2a-content-max);
+  margin: 0 auto;
   padding: 0 var(--c2a-content-pad);
   display: flex;
   align-items: center;
@@ -237,6 +252,7 @@ body {
 
 .c2a-brand-mark {
   display: block;
+  flex: none;
   width: 26px;
   height: 26px;
   filter: brightness(0) saturate(100%);
@@ -278,6 +294,7 @@ body {
   color: var(--c2a-text-3);
   font: inherit;
   font-size: 14px;
+  text-decoration: none;
   cursor: pointer;
   transition:
     color 0.15s,
@@ -289,11 +306,20 @@ body {
   color: var(--c2a-text);
 }
 
-.c2a-nav-item[aria-selected="true"] {
-  background: var(--c2a-surface-2);
-  color: var(--c2a-text);
-  font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--c2a-border-soft);
+.c2a-nav-item[aria-current="page"] {
+  color: var(--c2a-brand);
+  font-weight: 600;
+}
+
+.c2a-nav-item[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--c2a-brand);
 }
 
 .c2a-nav-item:focus-visible {
@@ -387,6 +413,26 @@ body {
   font-size: 15px;
 }
 
+.c2a-version {
+  height: 26px;
+  padding: 0 8px;
+  font-family: var(--c2a-mono);
+  font-size: 11.5px;
+}
+
+.c2a-version-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c2a-ok);
+  box-shadow: 0 0 0 3px var(--c2a-ok-soft);
+}
+
+.c2a-more-btn,
+.c2a-bottom-nav {
+  display: none;
+}
+
 .c2a-main {
   flex: 1 1 auto;
   min-height: 0;
@@ -402,6 +448,10 @@ body {
 }
 
 #admin-root {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--c2a-content-max);
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -433,6 +483,17 @@ body {
 #admin-root .dim-jh-probeNotice {
   margin-left: 0 !important;
   margin-right: 0 !important;
+  /* 上游在 .dim-jh-panelHead > .dim-jh-probeNotice 上用 flex: 1 0 100%，
+     但提示自身还有 padding / border；默认 content-box 会让整行比父容器宽，
+     在 .dim-jh-panel 的 overflow 下出现横向滚动条。这里统一按 border-box 计算。 */
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+/* 同类问题：上游用量面板的 heatmap 容器是 div + width: 100% + padding，
+   而它自己又设置 overflow-x: auto，content-box 下会多出 padding 宽度的横向溢出。 */
+#admin-root .dim-jh-ledgerHeatmapWrap {
+  box-sizing: border-box;
 }
 
 /* 账号管理头部也使用同样的浅灰底色，和可用模型头部保持一致。 */
@@ -810,7 +871,7 @@ body {
   }
 
   .c2a-brand {
-    gap: 0;
+    gap: 8px;
   }
 
   .c2a-brand-mark {
@@ -820,20 +881,130 @@ body {
   }
 
   .c2a-brand-text {
-    display: none;
+    display: inline;
+    max-width: 140px;
+    overflow: hidden;
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .c2a-nav {
-    gap: 2px;
+    display: none;
   }
 
-  .c2a-nav-item {
-    padding: 0 7px;
-    font-size: 13px;
+  .c2a-more-btn {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  .c2a-main {
+    box-sizing: border-box;
+    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   }
 
   .c2a-actions {
     gap: 4px;
+  }
+
+  .c2a-actions:not(.c2a-actions--open) {
+    display: none;
+  }
+
+  .c2a-actions--open {
+    position: fixed;
+    top: calc(var(--c2a-topbar-h) + 8px);
+    right: 10px;
+    z-index: 3050;
+    width: min(220px, calc(100vw - 20px));
+    max-height: calc(100dvh - var(--c2a-topbar-h) - 78px - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid var(--c2a-border);
+    border-radius: 10px;
+    background: var(--c2a-surface);
+    box-shadow: var(--c2a-shadow-pop);
+  }
+
+  .c2a-actions--open > .c2a-btn {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .c2a-actions--open .c2a-inline-flex {
+    display: block;
+  }
+
+  .c2a-actions--open #c2a-theme {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .c2a-actions--open .c2a-menu {
+    position: static;
+    min-width: 0;
+    margin-top: 4px;
+    box-shadow: none;
+  }
+
+  .c2a-bottom-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2000;
+    box-sizing: border-box;
+    min-height: calc(64px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--c2a-border) 72%, transparent);
+    background: color-mix(in srgb, var(--c2a-surface) 96%, transparent);
+    box-shadow: 0 -8px 24px rgb(15 20 30 / 6%);
+    backdrop-filter: blur(16px);
+  }
+
+  .c2a-bottom-nav-item {
+    min-width: 0;
+    min-height: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    border-radius: 12px;
+    color: var(--c2a-text-3);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .c2a-bottom-nav-item:hover {
+    background: var(--c2a-hover);
+    color: var(--c2a-text);
+  }
+
+  .c2a-bottom-nav-item[aria-current="page"] {
+    color: var(--c2a-brand);
+    background: var(--c2a-brand-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c2a-brand) 10%, transparent);
+    font-weight: 600;
+  }
+
+  .c2a-bottom-nav-item:focus-visible {
+    outline: 2px solid var(--c2a-brand);
+    outline-offset: 2px;
   }
 
   .c2a-actions .c2a-btn {

@@ -7,7 +7,7 @@ import { Card } from "./Card"
 import { Cards } from "./Cards"
 import { ProviderHead } from "./ProviderHead"
 import { Section } from "./Section"
-import { fmt, fmtAmt, fmtTokens, leftDays } from "./format"
+import { cacheHitRate, fmt, fmtAmt, fmtTokens, leftDays } from "./format"
 import styles from "./sections.module.less"
 import { buildDaily, buildLast24h, buildTodayHourly, topModelsFromRecent, type TrendPoint } from "./trend"
 
@@ -84,6 +84,41 @@ export function GatewaySection({ data }: { data: any }) {
   )
 }
 
+/* ── 异常提醒 ─────────────────────────────────────────────────── */
+
+export function AlertsSection({ data }: { data: any }) {
+  const alerts: { tone: "bad" | "warn"; text: string }[] = []
+  const accounts = data.accounts || []
+  const expiry = data.credits?.expiry || {}
+  if (data.gateway && data.gateway.ok !== true && data.gateway.gateway?.enabled !== false)
+    alerts.push({ tone: "bad", text: "网关服务异常，请检查渠道管理与网关状态" })
+  const expiredAccounts = accounts.filter(
+    (a: any) => a.expiryText === "已过期" || (typeof a.expiresAt === "number" && a.expiresAt <= Date.now()),
+  ).length
+  if (expiredAccounts) alerts.push({ tone: "bad", text: expiredAccounts + " 个账号凭据已过期" })
+  const limitedAccounts = accounts.filter((a: any) => a.rateLimited > 0).length
+  if (limitedAccounts) alerts.push({ tone: "warn", text: limitedAccounts + " 个账号存在模型限流" })
+  const expiringPacks = expiry.d7?.length || 0
+  if (expiringPacks) alerts.push({ tone: "warn", text: expiringPacks + " 个积分包将在 7 天内到期" })
+  const expiredPacks = expiry.expired?.length || 0
+  if (expiredPacks) alerts.push({ tone: "bad", text: expiredPacks + " 个积分包已失效但仍有账面余额" })
+  if (data.checkin?.enabled && !data.checkin.ranToday) alerts.push({ tone: "warn", text: "自动签到今日尚未完成" })
+  if (!alerts.length) return null
+
+  return (
+    <Section title="需要关注">
+      <ul className={styles.alerts} role="list">
+        {alerts.map((alert) => (
+          <li key={alert.text} className={styles[alert.tone]}>
+            <span className={styles.dot} aria-hidden="true" />
+            {alert.text}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
 /* ── 今日用量 ─────────────────────────────────────────────────── */
 
 export function UsageSection({ data }: { data: any }) {
@@ -101,7 +136,7 @@ export function UsageSection({ data }: { data: any }) {
   // t.inTokens 已统一为「含缓存读的总输入」（后端 mergeDay 把账本的 inputTokens
   // 与 cacheRead 相加；调用方日志的 in_tokens 本来就把缓存算在内）。
   const cacheRead = t.cacheRead ?? ledger.cacheRead ?? 0
-  const cacheRate = (t.inTokens || 0) > 0 ? (((cacheRead || 0) / t.inTokens) * 100).toFixed(1) : "0.0"
+  const cacheRate = cacheHitRate(t.inTokens, cacheRead)
   return (
     <Section title="今日用量">
       <Cards>
@@ -109,7 +144,7 @@ export function UsageSection({ data }: { data: any }) {
         <Card k="成功率" v={rate === null ? "—" : rate.toFixed(1)} u="%" f="按今日请求统计" tone={tone} />
         <Card k="输入 tokens" v={fmtTokens(t.inTokens)} f="含缓存读 · 上下文占大头" tone="brand" />
         <Card k="输出 tokens" v={fmtTokens(t.outTokens)} f="生成部分" />
-        <Card k="缓存命中" v={cacheRate} u="%" f={"缓存读 " + fmtTokens(cacheRead)} />
+        <Card k="缓存命中" v={cacheRate} u={cacheRate === "—" ? "" : "%"} f={"缓存读 " + fmtTokens(cacheRead)} />
         <Card k="首字延迟" v={ledger.ttftAvgMs ? fmt(ledger.ttftAvgMs) + " ms" : "—"} f="平均 TTFT" />
       </Cards>
     </Section>
@@ -239,8 +274,10 @@ export function AccountsSection({ data }: { data: any }) {
     )
   }
   const byAcc: Record<string, any> = {}
+  const providerErrors: Record<string, string> = {}
   Object.keys(data.balances || {}).forEach((p) => {
     const pack = data.balances[p]
+    if (pack?.error) providerErrors[p] = String(pack.error)
     ;((pack && pack.accounts) || []).forEach((row: any) => {
       byAcc[row.accountId] = { ...row, provider: p }
     })
@@ -258,50 +295,21 @@ export function AccountsSection({ data }: { data: any }) {
               <th>凭据有效期</th>
               <th>限流</th>
               <th className={styles.num}>余额合计</th>
-              <th>积分包（缓存 5 分钟{cached}）</th>
+              <th>余额缓存</th>
             </tr>
           </thead>
           <tbody>
             {accounts.map((a: any) => {
               const bal = byAcc[a.id]
-              const pkgs = (bal && bal.balance && bal.balance.packages) || []
+              const staleError = typeof bal?.staleError === "string" && bal.staleError ? bal.staleError : ""
+              const balError = bal?.error || providerErrors[a.provider]
               const total = bal && bal.balance ? bal.balance.total : undefined
-              let balCell: React.ReactNode
-              if (bal && bal.error !== undefined) {
-                balCell = <span className={styles.err}>{bal.error}</span>
-              } else if (!bal) {
-                balCell = <span className={styles.muted}>—</span>
-              } else if (!pkgs.length) {
-                balCell = <span className={styles.muted}>无积分包</span>
-              } else {
-                balCell = pkgs.slice(0, 4).map((p: any, i: number) => {
-                  if (p.active === false) {
-                    return (
-                      <div key={i} className={styles.pkgName}>
-                        {p.name} <span className={styles.muted}>当前不可用</span>
-                      </div>
-                    )
-                  }
-                  const pct = p.total > 0 ? (p.remaining / p.total) * 100 : 0
-                  const tone = pct > 30 ? "" : pct > 10 ? "warn" : "bad"
-                  return (
-                    <div key={i} className={styles.pkg}>
-                      <div className={styles.pkgName}>
-                        {p.name}{" "}
-                        <span className={styles.muted}>
-                          {fmt(p.remaining)}/{fmt(p.total)}
-                        </span>
-                      </div>
-                      <div className={styles.bar}>
-                        <i
-                          className={clsx(tone ? styles[tone] : undefined)}
-                          style={{ width: Math.min(100, pct).toFixed(1) + "%" }}
-                        />
-                      </div>
-                    </div>
-                  )
-                })
-              }
+              const cachedAtMs =
+                typeof bal?.cachedAt === "number" && bal.cachedAt > 0
+                  ? bal.cachedAt
+                  : typeof data.balancesCachedAt === "number"
+                    ? data.balancesCachedAt
+                    : undefined
               let expCell: React.ReactNode
               if (a.expiresAt === undefined) {
                 expCell = <span className={styles.muted}>到期时间未知{a.refreshable ? "（可续期）" : ""}</span>
@@ -343,8 +351,28 @@ export function AccountsSection({ data }: { data: any }) {
                   <td className={styles.nowrap}>{state}</td>
                   <td className={styles.nowrap}>{expCell}</td>
                   <td>{rl}</td>
-                  <td className={styles.num}>{total !== undefined ? <strong>{fmt(total)}</strong> : "—"}</td>
-                  <td>{balCell}</td>
+                  <td className={styles.num} title={staleError ? `积分查询失败：${staleError}` : undefined}>
+                    {total !== undefined ? (
+                      <>
+                        <strong>{fmt(total)}</strong>
+                        {staleError ? <span className="c2a-warn">（积分查询失败）</span> : null}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td
+                    className={balError || staleError ? styles.err : styles.muted}
+                    title={staleError || balError || undefined}
+                  >
+                    {balError
+                      ? balError
+                      : staleError
+                        ? `${cachedAtMs ? ago(new Date(cachedAtMs).toISOString()) + " · " : ""}积分查询失败`
+                        : cached
+                          ? ago(new Date(data.balancesCachedAt).toISOString())
+                          : "—"}
+                  </td>
                 </tr>
               )
             })}
@@ -768,10 +796,12 @@ export function ModelsSection({ data }: { data: any }) {
 
 /* ── 自动签到 ─────────────────────────────────────────────────── */
 
-export function checkinTone(text: string): "ok" | "warn" | "bad" {
-  if (text.indexOf("已领") >= 0 || text.indexOf("已完成") >= 0 || text.indexOf("领取成功") >= 0) return "ok"
-  if (/不支持|手动|未开启|未开放|无资格|未开始|活动结束|暂不可领/.test(text)) return "warn"
-  return "bad"
+export function checkinTone(text: string): "ok" | "warn" | "bad" | "off" {
+  if (/失败|出错/.test(text)) return "bad"
+  if (/非今日轮次|未开启|未开放|无资格|未开始|活动结束|暂不可领/.test(text)) return "warn"
+  if (/已领|已完成|领取成功|^\s*\d+\s*个\s*\+/.test(text)) return "ok"
+  if (/无签到接口|不支持签到|需手动签到|自动签到已关闭|本轮已处理|无可领|没有需要领取/.test(text)) return "off"
+  return "warn"
 }
 
 export function CheckinSection({ data }: { data: any }) {

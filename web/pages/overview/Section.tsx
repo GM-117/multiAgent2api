@@ -22,13 +22,13 @@ export function Section({
             marginBottom: 12,
           }}
         >
-          <div className={styles.sectionTitle} style={{ marginBottom: 0 }}>
+          <h2 className={styles.sectionTitle} style={{ marginBottom: 0 }}>
             {title}
-          </div>
+          </h2>
           {right}
         </div>
       ) : (
-        <div className={styles.sectionTitle}>{title}</div>
+        <h2 className={styles.sectionTitle}>{title}</h2>
       )}
       {children}
     </div>

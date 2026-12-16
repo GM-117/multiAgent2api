@@ -5,7 +5,7 @@
 
 ## 快速规则（先看这里）
 
-- **运行环境**：Node.js `^22.19.0 || ^24.11.0 || >=26.0.0`（与 vite-plus 等依赖 engines 取交集；建议 24 LTS ≥24.11）；包管理器用 **pnpm 11**
+- **运行环境**：Node.js `^24.11.0 || >=26.0.0`（与 vite-plus 等依赖 engines 取交集；建议 24 LTS ≥24.11）；包管理器用 **pnpm 11**
   （`corepack enable` 即可，仓库含 `pnpm-lock.yaml`）。⚠️ **不要用 npm 安装**：上游
   `dsh-providers-hub` 是 git 依赖、自带 pnpm-lock 锁定 `@deepseek-ai/dsh-*`；npm 不读上游
   lock 会解析到最新版，导致上游 prepare 的 tsc 失败。
@@ -63,6 +63,17 @@ basename=`/admin`）。`web/api/upstream.tsx` 用**桩 ctx** 调上游 `apply()`
 会把它们内联进 `dist/`，Node 运行期不 `require`。运行期 `dependencies` 是 `express` 与
 `@deepseek-ai/*`、`dsh-providers-hub`。详见文末「## 依赖划分（前端全部打进 dist）」。
 
+### 渠道运维模块
+
+- `src/modules/raccoon-proxy/`：Raccoon（商汤）代理池。`proxy-transport.ts` 负责 HTTP/HTTPS/
+  SOCKS5/SOCKS5H 传输，`raccoon-balance-throttle.ts` 负责余额端点节流，`raccoon-proxy.service.ts`
+  负责代理配置、健康判定与按账号分配；配置落在 `<home>/raccoon-proxy-pool.json`。
+- `src/modules/credits-cache/`：积分查询缓存。默认 10 分钟 TTL，支持失败回退与全量/子集查询区分，
+  缓存落在 `<home>/credits-cache.json`。
+- `src/modules/auto-disable/auto-disable-502.service.ts`：连续 HTTP 502 后自动停用账号。默认阈值
+  为 1，支持 `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD`（1–10）与
+  `CODEARTS2API_AUTO_DISABLE_502_ENABLED=0` 开关。
+
 > ⚠️ `@deepseek-ai/dsh-commands` 是**故意**钉在依赖里的（`commands` 服务是空对象，几乎不 import），
 > 作用只是挡住包管理器的自动 peer 安装：DSH 基础包之间是**精确** peer，新旧混装会在 `pnpm install` 直接
 > ERESOLVE。规矩是 **`@deepseek-ai/dsh-*` 必须整族同版本**。
@@ -81,22 +92,25 @@ web/                       # 前端（Vite root，源码根）
   pages/                   # 页面组件（仅 index.tsx 为页面，页面私有组件与 index 同级内聚）
     overview/   index.tsx · sections.tsx · Card/Cards/Section/ProviderHead.tsx · format.ts · Overview.module.less
     callers/    index.tsx · Section · GroupsTab/KeysTab/UsageTab/RecordsTab · DaysDropdown/FormModal/SecretModal · Callers.module.less
-    channels/   index.tsx · ModelsPanel · ModelsPanelHost · ModelsPanel.module.less
+    channels/   index.tsx · ModelsPanel · ModelsPanelHost · RaccoonProxyPool · CreditsStaleBadge · MobileProviderPicker
 
 src/                       # 后端（Node / Express，TypeScript，按职责分层）
   index.ts                 进程入口：配置 → 装配 → 监听 → 信号退出
   server.ts                Express 应用装配（路由挂载）
-  config/env.ts            环境变量解析（PORT/HOST/PROXY_GATEWAY/ADMIN_AUTH）
+  config/env.ts            核心进程配置解析（PORT/HOST/PROXY_GATEWAY/ADMIN_AUTH；C2A_* 由上游处理）
   core/                    home · logger · upstream(契约) · connection · errors · types · fs-store
   host/host.ts             上游宿主装配（五服务 + 装插件 + 契约核对）★核心
   http/                    body · security · request · respond · error（HTTP 基础设施/适配）
   modules/                 领域模块（controller=HTTP 适配，service=业务）
     auth/                  auth.service · login.controller
+    auto-disable/          auto-disable-502.service.ts
     callers/               callers.service · callers.controller
     caller-gate/           caller-gate.service（鉴权/白名单） · usage-recorder.service（用量记账）
+    credits-cache/         credits-cache.service.ts
     dashboard/             dashboard.service · dashboard.controller
     models/                models.service · models.controller
     oauth-relay/           oauth-relay.service · oauth-relay.controller
+    raccoon-proxy/         proxy-transport · raccoon-balance-throttle · controller/service
     gateway/               gateway.service · gateway.controller · gateway-key.service
     frontend/              frontend.controller
 
@@ -104,7 +118,7 @@ tests/                     # 行为/UI 测试（Vitest，*.test.{ts,tsx}；组�
 vite.config.ts             # vp 配置：root=web、全局 fmt/lint/test/build、alias（路由为显式 routes.tsx）
 tsconfig.json
 scripts/                   升级上游等脚本
-Dockerfile  README.md  AGENTS.md
+Dockerfile  Dockerfile.browser  docker/  README.md  AGENTS.md
 ```
 
 ## 安装、配置与运行
@@ -144,11 +158,25 @@ pnpm run format:check                          # = vp fmt --check .
 | `DSH_OPENAI_GATEWAY_PORT`    | `8326`            | 插件网关端口（只绑 `127.0.0.1`，见下）                                            |
 | `DSH_OPENAI_GATEWAY_ENABLED` | `1`               | 置 `0/false/off/no` 则**强制停用**网关（面板开关会显示被 env 阻止，且无法再打开） |
 | `DSH_OPENAI_GATEWAY_API_KEY` | 自动生成          | 网关 Bearer Key，优先于文件                                                       |
+| `C2A_NETWORK_CONFIG`         | `<home>/network.yaml` | 渠道级网络与代理配置文件路径（主推挂卷到 `/data/network.yaml`）               |
+| `C2A_PROXY_DEFAULT`          | 留空（直连）      | 全局默认代理（支持 `http`/`https`/`socks5`/`socks5h`/`direct`）                  |
+| `C2A_PROXY_<CHANNEL>`        | 留空（继承默认）  | 覆盖指定支持渠道的代理（如 `C2A_PROXY_GEMINI=socks5://192.168.1.10:7897`）        |
+| `C2A_PROXY_<CHANNEL>_ACCOUNT_<ID>` | 留空（继承渠道） | 覆盖指定账号的代理；目前按上游支持范围生效                                      |
+| `C2A_NO_PROXY`               | 内置回环          | 额外直连例外（逗号分隔域名/后缀/IPv4 CIDR，内置回环始终生效）                     |
+| `C2A_HTTP_CONNECT_TIMEOUT_MS` | `15000`          | 网络代理连接超时（毫秒）                                                          |
+| `C2A_HTTP_TLS_TIMEOUT_MS`    | `15000`           | TLS 握手超时（毫秒）                                                              |
+| `C2A_HTTP_KEEPALIVE_TIMEOUT_MS` | `30000`        | 连接池 keep-alive 超时（毫秒）                                                    |
+| `C2A_HTTP_MAX_CONNECTIONS`   | `32`              | 每个代理连接池最大连接数                                                          |
+| `CODEARTS2API_CREDITS_CACHE_TTL_MS` | `600000`    | 积分查询缓存 TTL（毫秒，默认 10 分钟）                                            |
+| `CODEARTS2API_AUTO_DISABLE_502_ENABLED` | `1`      | 是否在连续 HTTP 502 后自动停用账号（`0/false/off/no` 关闭）                       |
+| `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD` | `1`    | 连续 502 次数阈值（1–10）                                                         |
 | `LOG_LEVEL`                  | `info`            | `silent` / `error` / `info` / `debug`                                             |
 
 ### 状态目录
 
 状态全放在自己的目录（默认 `~/.multiAgent2Api`），**不读写** `~/.dsh`，可以与 DSH 共存。
+账号池/凭据/网关 Key 分别使用 `jet-hub/state.json`、`.credentials.yaml`、`openai-gateway/api-key`；
+Raccoon 代理池与积分缓存分别是 `raccoon-proxy-pool.json`、`credits-cache.json`。
 
 > 从旧版 `codearts2api` 升级：直接 `mv ~/.codearts2api ~/.multiAgent2Api` 即可。若新目录还不存在、旧目录还在，程序会兜底继续读旧目录（避免升级后误以为账号丢失），但建议尽快完成改名。
 
@@ -237,11 +265,12 @@ docker run -d --name multiagent2api \
 
 | 触发方式                    | 镜像标签与行为                                               |
 | --------------------------- | ------------------------------------------------------------ |
-| 推送到默认分支              | 发布 `latest` 与 `sha-<完整提交 SHA>`                        |
-| 推送版本标签（如 `v1.2.3`） | 发布 `1.2.3`、`1.2` 与 SHA 标签；`latest` 始终跟随默认分支   |
-| Pull request                | 构建两种架构以验证 Dockerfile，不登录 GHCR、不发布镜像       |
-| Actions 页手动运行          | 发布所选分支或标签的 SHA 镜像；选默认分支时同时更新 `latest` |
-| 自动升级依赖并成功推送      | 直接复用发布流程，构建升级后的提交；无更新或升级失败则跳过   |
+| 推送到默认分支 / Release    | 由 release-tag 在打 tag 后调用；发布 `latest`、`0.1.N`、`0.1` 与 `sha-<完整提交 SHA>`，全部指向同一个 digest |
+| Pull request                | 仅构建 amd64 验证 Dockerfile，不登录 GHCR、不发布镜像         |
+| Actions 页手动运行          | 构建所选 ref 的 `sha-<sha>` 镜像；只有 tag ref 的正式版本才生成版本 / minor 标签，`latest` 需勾选 `publish_latest` 且版本合法 |
+| 自动升级依赖并成功推送      | 统一走 release-tag → publish-image；无更新或升级失败则跳过   |
+
+> 手动运行 `workflow_dispatch` 时，要生成 `0.1.N` / `0.1` 标签，请把 `ref` 填成对应的 `v0.1.N` tag；从普通分支输入版本号只生成 `sha-...` 镜像。
 
 发布使用内置 `GITHUB_TOKEN`，无需额外 Secret。首次发布后，如需匿名拉取，
 在仓库的 **Packages → 镜像包 → Package settings** 中将可见性设为 **Public**。
@@ -356,60 +385,36 @@ server {
 
 ### 出不去墙外服务（Gemini / 出口代理）
 
-`gemini`（Gemini Code Assist）是本项目里**必须过墙**的渠道：令牌端点
-（`oauth2.googleapis.com/token`）、userinfo、Cloud Code 的配额与推理端点
-（`cloudcode-pa.googleapis.com`）全部在墙外。
+`gemini`（Gemini Code Assist）是本项目里需要过墙访问 Google 的核心渠道：授权登录
+（`accounts.google.com`）、OAuth 换取/刷新 token（`oauth2.googleapis.com`）、用户信息
+（`www.googleapis.com`）与 Cloud Code 配额/项目/推理端点（`daily-cloudcode-pa*.googleapis.com`）
+全部在境外。
 
-**典型症状**：浏览器**能**打开授权页并点「同意」，回到 `/admin` 却一直失败、账号列表里
-始终没有这个号；或账号在，但积分和对话全部失败。这时**不要去查 `client_secret` 与
-`redirect_uri`** —— 这是代理问题。
+**根因与隔离原则**：Node 插件内建的 `undici` 默认不读系统代理，容器内直连通常报
+`UND_ERR_CONNECT_TIMEOUT` / `fetch failed`。同时**严禁在容器中使用全局 `HTTP_PROXY` /
+`HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` / `NODE_USE_ENV_PROXY`**，否则会把国内渠道（如 `codearts`、`doubao`）一并拖入代理链路。
+插件与宿主采用按 `(channel, accountId)` 维度隔离的独立 HTTP 连接池架构：
 
-**根因**：浏览器读 **Windows 系统代理（WinINET）**，而插件跑在 Node 的 `fetch`
-（undici）上，它**既不读系统代理、也不读 `HTTP(S)_PROXY`**。所以「浏览器能用、程序不能用」
-是这个渠道最典型、也最容易误诊的形态。
-
-两种配法，**任选其一**（① 优先）：
-
-**① 给账号单独配出口代理（推荐）**
-
-在 `/admin` 的 Gemini 面板里点账号卡片上的「**代理**」→ 填地址
-（`http://127.0.0.1:7897` / `socks5://…` / 带认证的 `http://user:pass@host:port`）
-→「测试连接」→ 保存。要点：
-
-- 「测试连接」打的是 **Google 自己的端点**，不是通用的出口 IP 查询服务 —— 代理能通
-  `ip-api` 却被 Google 拒的情况很常见，用后者会产生**假阳性**。
-- 配好后该账号的**登录、续期、积分、对话**全部走这条出口，且每个账号可以配不同的代理。
-- ⚠️ **重新登录会继承代理**：`refresh_token` 失效时面板提示的标准动作是「删号重登」，而重登
-  会造一个**全新账号 id** —— 上游为此让新账号从**同类账号继承**代理。继承只在**恰好一个**
-  Gemini 账号配了代理时生效（多个时无法判断该用哪个，宁可直连也不猜错出口）。所以重登前
-  先确保只有一个号配着代理。
-- ⚠️ 它只作用于 Gemini，与 **OpenCode 的「代理」是两份独立配置**（两个按钮、两个池字段），
-  清掉其中一个不影响另一个。
-- ⚠️ 代理配置随账号条目存进 `jet-hub/state.json`，因此会随 `/admin` 的备份导出/导入一起往返。
-
-**② 启动前导出环境变量**
-
-```powershell
-# PowerShell
-$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
-$env:HTTP_PROXY = 'http://127.0.0.1:7897'
-$env:NO_PROXY = 'localhost,127.0.0.1,::1'
-pnpm start
-```
-
-⚠️ **必须真的导出为环境变量**。只打开 Windows 设置里的「使用代理服务器」**对 Node 无效**
-—— 那正是「浏览器能用、程序不能用」的原因。
-
-⚠️ 与宿主 DSH 的差异（重要）：宿主 dsh 会在**第一个插件加载前**装全局代理分发器，
-因此导出 env 就能覆盖全部请求。**本项目不是 dsh 宿主**，没有那层分发器；
-只有 Node 24+ 带 `NODE_USE_ENV_PROXY=1` 时，内置 `fetch` 才读 `HTTPS_PROXY`。
-所以在本项目里 **② 依赖 Node 版本 + 该变量**，稳妥做法仍是 ①。
-
-**报错文案**：连不上时插件会明确提示「疑似需要代理」并带上根因码
-（如 `UND_ERR_CONNECT_TIMEOUT`），登录失败、续期失败、积分查询失败与对话失败四条腿
-给的是同一句指路文案，不再是裸 `fetch failed`。代理恢复后**无需重登**（凭据没被标失效，
-后台续期会在下一轮接上）。
-
+1. **三级继承与默认值（无同类账号借用兜底）**：**账号级** > **渠道级** > **全局级**。
+   - 全局级默认为空（直连）；渠道级与账号级默认留空并向上继承，全空时直连；
+   - 不再从池内其它已登录账号借用代理；首个海外账号在面板配好全局或渠道级代理即可直接完成登录。
+2. **三态语义与面板热更新**：支持在 `/admin` 面板进行全局级（渠道管理 → 设置 → 网络与代理，含影响面确认「保存（仅应用到未配置项）」与「保存并覆盖全部配置」）、渠道级（页头「渠道代理」，含「测试当前连接」与草稿「测试连接」）和账号级（账号卡片「代理」）可视化配置；修改后立即热生效（运行期换池通过 `close()` 等待在途流与长连接 SSE 自然排空，仅宿主卸载或临时探测保留超时兜底 `destroy()`），且优先级高于 `network.yaml` 与环境变量：
+   - 填写合法代理 URL（`http://` / `https://` / `socks5://` / `socks5h://`，支持 `user:pass@`）：走该代理；
+   - 填写 `direct`：强制直连，忽略上一级配置；
+   - 留空 / 清除覆盖：回到继承上一级默认（总览页有提示条，`/settings` 自动跳转至 `/channels?openSettings=network`）。
+3. **支持渠道边界**：本期支持独立连接池与三级代理的渠道仅限于
+   `gemini`、`opencode`、`minimaxintl`、`qoder`、`monkeycodeintl`、`workbuddy`、
+   `agnescodeintl`、`todayintl`、`magicrewintl` 共 9 个海外渠道（侧栏与账号卡实时标注当前模式及层级徽标）。其中账号级面板「代理」按钮目前仅覆盖 `gemini`、`opencode`、`qoder`、`minimaxintl` 4 个渠道，其余支持渠道可通过 `network.yaml` / `C2A_PROXY_<CH>_ACCOUNT_<ID>` 配置。国内渠道
+   （`codearts`、`doubao`、`qodercn`、`monkeycode`、`minimax`、`buddy`、
+   `agnescode`、`today`、`magicrew` 等）及未改造冷门渠道（如 `cline`、`trae`、`loomy` 等）
+   **保持固定直连且不继承全局代理**，若在配置中填写会打印明确 `WARN` 日志并忽略。
+4. **Docker 容器内配置代理注意事项（重点排查清单）**：
+   - **避开容器 `127.0.0.1` 回环陷阱**：bridge 模式下容器内的 `127.0.0.1` / `localhost` 指向容器自身而非宿主机。请填 Docker 网桥宿主机网关（如 `http://172.17.0.1:7890`）、在 Compose 配 `extra_hosts: ["host.docker.internal:host-gateway"]` 后填 `http://host.docker.internal:7890`，或局域网旁路由/代理机 IP；
+   - **代理客户端与防火墙放行**：Clash / v2rayN 等须开启「允许局域网连接（`allow-lan: true`）」，宿主机防火墙须放行 Docker 网段对代理端口的访问；若 NAS 主机（如群晖启用 Open vSwitch）下容器直访宿主机 LAN IP 丢包，改填 Docker 网桥网关（如 `172.17.0.1`）即可绕过；
+   - **生效时机差异**：管理面板保存即刻热生效；`/data/network.yaml` 改动需 `docker compose restart`；Compose 环境变量（`C2A_*`）改动必须 `docker compose up -d` 重建容器才会重新载入；
+   - **协议与端口建议**：Clash / mihomo 优先使用混合端口（Mixed Port），SOCKS5 代理优先用 `socks5h://`（远端 DNS 解析，防容器 DNS 污染），配好后直接在面板点「测试连接」验证。
+5. **启动期加载与内置例外**：`/data/network.yaml`（可用 `C2A_NETWORK_CONFIG` 覆盖）与 `C2A_*` 环境变量在进程启动时仅做语法/URL/CIDR/整数范围 fail-fast 校验（错误日志自动脱敏），**不做启动期连通性探测**避免代理晚启动导致容器循环重启。`127.0.0.1`、`localhost`、`::1` 始终内置直连；可通过 `defaults.noProxy` / `C2A_NO_PROXY` 追加内网 CIDR 或域名后缀；部署后可通过 `POST /api/jet-hub` 调用 `network.settings.*` 或 `network.probeExit`（探测目标固定为 `https://api.ipify.org?format=json`，禁止外部传入 `probeUrl`）分别验证代理出口与直连出口 IP。
+6. **MonkeyCode（`monkeycode` / `monkeycodeintl`）迁移说明**：旧版曾读取进程级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`；现已彻底移除对该组全局变量的读取，且国内版 `monkeycode` 固定保持直连。原本依赖它们为国际版 MonkeyCode 配代理的部署请迁移至管理面板、`/data/network.yaml` 的 `channels.monkeycodeintl.proxy` 或 `C2A_PROXY_MONKEYCODEINTL`（及 `C2A_NO_PROXY`）。
 ### 图片输入
 
 - 只接受 **base64 内联的 `data:` URL**；外部 http(s) 链接**明确拒绝**（上游刻意的 SSRF
@@ -457,8 +462,8 @@ pnpm start
 **前端 UI（jsdom + @testing-library）**：OAuth 中继改写（window.open / anchor href / `.dim-jh-loginLink` 文本 /
 addedNode / characterData / 端口越界 / 幂等）、「回调修复」交互（loopback 提交、relay→loopback 还原、
 越界端口禁用、Esc 关闭、busy 时 Esc 不关）、日期下拉外部点击关闭、「查询」不吞点击、FormModal（Esc / 遮罩 / 首焦）、
-SecretModal（Esc 不关且 onClose 不被调用）、主题与自动刷新**存储 key 迁移**（c2→c2a）；以及 callers/overview 格式化纯逻辑测试；
-`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。
+SecretModal（Esc 不关且 onClose 不被调用）、主题与调用方偏好的 localStorage 读写（旧 c2 key 不再迁移）；以及 callers/overview 格式化纯逻辑测试；
+Raccoon 代理池/代理传输、积分缓存、HTTP 502 自动禁用；`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。
 
 ### 设计决策：外部图片 URL 为什么被拒
 
@@ -505,18 +510,19 @@ data URL → 重写请求体再转发，**不改上游**。必须带的防护：
 
 ### 自动发版（每次进 main 就发一个小版本）
 
-工作流：`.github/workflows/release-tag.yml`。**每次 `main` 有新提交**（合并 PR，
+工作流：`.github/workflows/release-tag.yml`。**每次 `main` 有新提交**（直接 push、PR 合并后的 push，
 或自动同步上游）都会：
 
-1. 先跑测试门禁（`vp check` / `typecheck` / `build:web` / `vp test`）—— **绿了才继续**；
-2. 计算下一个版本号 `v0.1.<N+1>`（现有最大 `v0.1.N` 加一；首版 `v0.1.1`），给该提交打 tag 并推送；
-3. tag 触发 `publish-image.yml` 构建版本镜像（`:0.1.N` / `:0.1` / `:sha-…`）；
-4. 创建一条 GitHub Release：正文按「上个 tag → 本次」的提交生成 —— **PR 合并只取标题；自动升级那条会把它 commit body 里的「上游改动」逐条缩进展开**（效果同旧 CHANGELOG）。
+> 只修改 `**/*.md` 或 `.github/**` 的提交不会触发 `release-tag`，因此不会创建 tag、Release 或镜像；
+> 下一次代码 / 构建相关变更会按正常版本号发布。
 
-> ⚠️ 推 tag 用的是仓库 Secret **`RELEASE_PAT`**（PAT），不是 `GITHUB_TOKEN` ——
-> `GITHUB_TOKEN` 推的 ref 不会触发其它工作流，那样 tag 唤不醒 `publish-image`。
-> 自动同步上游那条（`upgrade-upstream.yml`）因为用 `GITHUB_TOKEN` push，不会触发
-> `on:push` 的 `release-tag`，故由它显式 `workflow_call` 调一次。
+1. 先跑测试门禁（`vp lint` / `typecheck` / `build:web` / `vp test`）—— **绿了才继续**；
+2. 计算下一个版本号 `v0.1.<N+1>`（现有最大 `v0.1.N` 加一；首版 `v0.1.1`），给该提交打 tag 并创建 GitHub Release；
+3. 在同一个 workflow 内调用 `publish-image.yml`，用 tag 推导出的版本构建双架构镜像；`latest` / `:0.1.N` / `:0.1` / `sha-...` 指向同一个 digest；
+4. 自动同步上游（`upgrade-upstream.yml`）通过 `workflow_call` 走同一条发布链。
+
+> ⚠️ 推 tag 使用仓库 Secret **`RELEASE_PAT`**（PAT）以保证独立写权限；镜像发布不再依赖 tag push 触发，
+> 而是由 `release-tag.yml` 的 `publish` job 直接调用 `publish-image.yml`。
 >
 > 想补充某次发布的说明，直接到 GitHub 编辑那条 Release 的正文即可。
 
